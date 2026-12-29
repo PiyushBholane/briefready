@@ -1,108 +1,136 @@
 # BriefReady
 
-**BriefReady** is a zero-integration, browser-based project intake workspace for freelancers, small agencies, and clients. Paste **one raw project request** (WhatsApp message, email, or note) and get an **editable, quote-verified draft project brief**, a **confirmed-only deliverables checklist**, and **prioritized client clarification questions**—without silently inventing assumptions.
+Turn one raw, messy client message into an evidence-grounded project brief, deliverables checklist, and client question list.
 
-- **Live Demo:** _Deployed on Vercel Hobby (URL placeholder)_
+- **Live Demo:** https://briefready-one-zeta.vercel.app
+- **Repository:** https://github.com/PiyushBholane/briefready
+- **Testing & Verification Log:** [TESTING.md](./TESTING.md)
+- **Hackathon Entry:** `Piyush's Build` (Piyush Rajesh Bholane) — We Code Coders *Code of Duty* (Round 2 MVP)
 
 ---
 
-## Architecture
+## What It Does
 
-```
-+-------------------------------------------------------------------+
-|                        Browser (Next.js UI)                       |
-|  - In-memory React state only (no DB, no localStorage)            |
-|  - Side-by-side Verbatim Original vs. Editable Review & Brief     |
-|  - 4 One-click Copy Exports (Questions / Checklist / Brief / MD)  |
-+---------------------------------+---------------------------------+
-                                  | POST /api/analyze (<= 5,000 chars)
-                                  v
-+-------------------------------------------------------------------+
-|                   Next.js Route Handler (nodejs)                  |
-|  1. Input validation, control-char sanitization & 2s IP throttle  |
-|  2. Prompt-injection delimiter (<CLIENT_REQUEST>...</CLIENT_REQ>) |
-|  3. Primary: Gemini (@google/genai, gemini-3.5-flash-lite, LOW)   |
-|     Fallback: Groq (openai/gpt-oss-120b, strict json_schema)      |
-|  4. Zod v4 runtime parse (BriefAnalysisSchema)                    |
-|  5. Deterministic verify.ts (quote check + downgrade + scrub)     |
-|  6. Deterministic vague-terms.ts (flag & merge Unclear items)     |
-+-------------------------------------------------------------------+
-```
+Paste a client WhatsApp message, email, or rough brief (up to 5,000 characters), or load one of the built-in samples, and BriefReady separates what is actually settled from what still needs confirmation:
+
+- **Review Items (`Confirmed` / `Unclear` / `Missing`):** Groups extracted points with a `source_quote` tied back to the pasted request and a manual **Override** dropdown so you stay in control.
+- **Sticky Original Request (Verbatim):** Keeps the read-only client message pinned alongside the review panel on desktop while scrolling.
+- **Draft Brief & Checklist:** Tracks confirmed deliverables, leaves unstated details such as budget marked `To be confirmed`, and supports inline review editing.
+- **Client Questions:** Lists concrete follow-up questions to resolve unclear wording and missing decisions.
+- **One-Click Exports:** Copies formatted outputs for **Client Questions**, **Deliverables Checklist**, **Draft Brief**, and **Full Package (MD)**.
+- **Stateless by Design:** No database and no stored client requests.
+
+### Built-In Samples
+- **Minimal vague:** `"Build a modern website quickly"`
+- **Hearth & Crumb (`whatsapp-bakery`):** Mixed WhatsApp message with clear page requests alongside subjective phrasing
+- **Ambiguous B2B SaaS:** Wholesale portal request containing multiple vague scope, timeline, and budget terms
+
+---
+
+## Verification & Safety Safeguards
+
+Instead of trusting raw model output, `src/lib/verify.ts` and `src/app/api/analyze/route.ts` apply deterministic post-processing checks:
+
+1. **Strict JSON Schema Enforcement (`buildStrictJsonSchema`):** Structured output schema validated for Gemini and Groq constraints.
+2. **Verbatim Quote Verification (`verifyQuoteInText` & `verifyAnalysis`):** Matches quotes against the exact source text (including smart-quote/whitespace normalization), downgrades unverified claims, and scrubs hallucinated details from the settled brief.
+3. **Vague-Term Guard (`scanVagueTerms` & `applyVagueTermGuard`):** Detects subjective or open-ended words (such as `modern`, `quickly`, `clean`, `professional`, `soon`, `reasonable`, `simple`, `scalable`, `affordable`, `asap`, `etc`, `probably`, `maybe`) and prevents them from staying `Confirmed`.
+4. **Sentence-Scoped Prompt-Injection Guard:** Flags instruction-like override phrases (such as attempting to mark an unconfirmed budget as `Confirmed`) inside the offending sentence without discarding valid deliverables stated in separate sentences.
+5. **Input Validation:** Rejects empty requests and inputs over `5,000` characters with clean HTTP `400` JSON errors before invoking any AI provider.
+6. **Automatic Provider Failover:** Runs Google `gemini-3.5-flash-lite` as primary and automatically falls back to Groq `openai/gpt-oss-120b` on timeouts or failures. The status bar dynamically reflects whichever provider ran (`Gemini primary` vs `Groq fallback`).
 
 ---
 
 ## Key Technical Decisions
 
-1. **Zod v4 Native `z.toJSONSchema()` + `buildStrictJsonSchema()`:** Single source of truth for TypeScript types, runtime validation (`BriefAnalysisSchema.parse`), and constrained decoding. Strips keywords unsupported by Gemini (`$schema`, `minLength`, `maxLength`, `minProperties`, `maxProperties`) and enforces `additionalProperties: false` + full `required` arrays for Groq `strict: true` mode.
-2. **Deterministic Anti-Hallucination Layer (`verify.ts` + `vague-terms.ts`):** Never trusts the LLM blindly. Every `Confirmed` or `Unclear` `source_quote` is verified in TypeScript against the pasted text (whitespace-collapsed, smart-quote-normalized, case-insensitive). Unverified `Confirmed` items and vague phrases (`modern`, `quickly`, `ASAP`, `let users pay`, etc.) are automatically downgraded to `Unclear` and scrubbed from settled brief fields (`"To be confirmed"`) and the deliverables checklist.
-3. **Dual Free-Tier AI Fallback (`providers.ts`):** Uses Gemini (`gemini-3.5-flash-lite` with `thinkingLevel: "LOW"`, 15s timeout — switched from `gemini-3.8-flash` after direct testing showed `gemini-3.8-flash` timing out while `gemini-3.5-flash-lite` replied in ~2.4s) as primary and automatically falls back to Groq (`openai/gpt-oss-120b`, 20s timeout) on `429`, `5xx`, timeout, or missing `GEMINI_API_KEY`.
+- **Switched Primary Model (`gemini-3.8-flash` → `gemini-3.5-flash-lite`):** During testing, `gemini-3.8-flash` timed out (`20s` app `AbortError` and `35.3s` direct REST ping), while `/v1beta/models` stayed reachable in `0.58s`–`1.04s`. Direct benchmarking showed `gemini-3.5-flash-lite` replying in `2447 ms` vs `5119 ms` (`gemini-4-hydrogen`) and `11545 ms` (`gemini-3.1-flash-lite`), making `gemini-3.5-flash-lite` the fastest fit for structured JSON extraction.
+- **Dual-Provider Resilience:** Keeping Groq `openai/gpt-oss-120b` as an automatic fallback keeps the app usable during occasional Gemini timeouts or slow responses.
+- **Hardened Prompt-Injection Handling:** Early testing caught an injection prompt tricking the model into marking `₹50,000` as `Confirmed`. Fixes across `src/lib/prompt.ts` and `src/lib/verify.ts` downgrade and scrub injected claims, and follow-up sentence-level scoping fixed Check 6 in `scripts/verify-core.ts` so separate clean deliverable sentences stay intact.
+- **Sticky Source Pane:** Made the left `Original Request (Verbatim)` panel sticky after testing showed it scrolled out of view on longer reviews.
 
 ---
 
-## Stack & APIs
+## Tech Stack & Key Files
 
-- **Framework:** Next.js 16 (App Router, TypeScript strict mode, Tailwind CSS v4)
-- **Validation:** Zod v4 (`zod`)
-- **Icons:** `lucide-react`
-- **AI APIs:** `@google/genai` (Google AI Studio free tier) + Groq Chat Completions API (free tier)
-- **Hosting:** Vercel Hobby (zero database)
+- **Framework:** Next.js `16.5.3` (Turbopack), TypeScript
+- **AI Providers:** Primary `gemini-3.5-flash-lite` (`@google/genai`), Fallback `openai/gpt-oss-120b` (Groq)
+- **Hosting:** Vercel Hobby (`Piyush's Build`)
+
+```text
+src/app/page.tsx                       # Main workspace UI & client workflow
+src/app/api/analyze/route.ts           # Request validation, analysis pipeline, error handling
+src/components/VerificationMetaBar.tsx # Verified quote count, vague terms, dynamic provider badge
+src/lib/providers.ts                   # Gemini primary + Groq fallback calls and timeouts
+src/lib/prompt.ts                      # Structured analysis prompt & injection boundaries
+src/lib/verify.ts                      # Quote matching, vague-term guard, sentence-scoped injection guard
+scripts/verify-core.ts                 # 6-check deterministic verification script
+TESTING.md                             # Automated, latency, E2E, deployment & peer testing log
+```
 
 ---
 
-## How to Run Locally
+## Local Setup
 
-1. Install dependencies:
+1. **Install dependencies:**
    ```bash
    npm install
    ```
-2. Copy `.env.example` to `.env.local` and add at least one API key:
-   ```bash
-   cp .env.example .env.local
+
+2. **Create `.env.local` in the project root** (never commit this file):
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   GROQ_API_KEY=your_groq_api_key
+   GROQ_MODEL=openai/gpt-oss-120b
    ```
-3. Start the development server:
+
+3. **Run the development server:**
    ```bash
    npm run dev
    ```
-4. Open [http://localhost:3000](http://localhost:3000).
+   Open `http://localhost:3000`.
+
+4. **Run checks & build:**
+   ```bash
+   npx tsx scripts/verify-core.ts
+   npm run lint
+   npx tsc --noEmit
+   npm run build
+   ```
+
+---
+
+## Deployment (Vercel Hobby)
+
+BriefReady is deployed at **https://briefready-one-zeta.vercel.app** via GitHub integration (`PiyushBholane/briefready`, branch `main`).
+
+Configured environment variables (**Production and Preview** — values kept strictly in Vercel):
+- `GEMINI_API_KEY`
+- `GEMINI_MODEL` (`gemini-3.5-flash-lite`)
+- `GROQ_API_KEY`
+- `GROQ_MODEL` (`openai/gpt-oss-120b`)
 
 ---
 
 ## Testing Summary
 
-Run the verification suite:
-```bash
-npm run lint
-npx tsc --noEmit
-npm run build
-npx tsx scripts/verify-core.ts
-```
+Full test outputs, timings, and verification logs are recorded in **[TESTING.md](./TESTING.md)**:
 
-`scripts/verify-core.ts` verifies:
-- Strict JSON schema normalization (`buildStrictJsonSchema`).
-- Exact, smart-quote/whitespace-normalized, and unverified quote checks (`verifyQuoteInText`).
-- Downgrading unverified `Confirmed` items to `Unclear` and scrubbing settled brief/deliverables (`verifyAnalysis`).
-- Vague-term scanning, false-positive prevention, and downgrading vague `Confirmed` items (`scanVagueTerms`, `applyVagueTermGuard`).
-- All 4 plain-text/Markdown export formatters (`format-export.ts`).
+- **Core verification script (`scripts/verify-core.ts`):** `6/6` checks passing after fixing Check 6 sentence-level scoping.
+- **Static checks:** `npm run lint` and `npx tsc --noEmit` exited with code `0`; local `npm run build` and Vercel Hobby deploy (`31s`) both passed.
+- **Live local API tests:** Passed minimal vague (`Test 1`), Hearth & Crumb (`Test 2a`), Ambiguous B2B SaaS re-test (`Test 2b`), prompt injection (`Test 4a`), and empty/over-`5,000`-char validation (`Test 4b`).
 
 ---
 
-## Planned Round 3 Improvements
+## Known Limitations
 
-1. **Interactive Quote-Highlight Sync:** Clicking any review card highlights and scrolls to its exact `source_quote` inside the original request panel.
-2. **Client Reply Re-Check:** Paste a client's follow-up reply to re-evaluate `Unclear` and `Missing` items into `Confirmed` updates.
-3. **Clean Print / PDF Export:** Dedicated `@media print` styling for sharing a clean, client-ready brief PDF.
-
----
-
-## Privacy & Limitations
-
-- **Zero-Database Privacy:** All request text and edited brief state live strictly in browser React state (`useState`) for the current session—nothing is saved to a database or `localStorage`.
-- **Free-Tier AI Notice:** Requests are sent to free-tier AI APIs (Google Gemini / Groq) for analysis; avoid pasting confidential client secrets or personal data.
-- **In-Memory Rate Limiting:** The 2-second per-IP throttle in `/api/analyze` is in-memory per warm serverless instance, paired with a client-side cooldown lock.
+- **Intermittent provider latency:** `gemini-3.5-flash-lite` can occasionally hit the `15s` timeout, triggering the Groq fallback.
+- **Groq fallback edge case on B2B SaaS:** An earlier `Test 2b` run that fell back to Groq returned an upstream HTTP `400` (surfaced cleanly as HTTP `502`). The re-test passed directly on `gemini-3.5-flash-lite`, so that fallback path has not yet been re-triggered on `Test 2b`.
+- **No persistence or accounts:** Analyses live only in the current browser session; refreshing or clicking `New Request / Clear` discards them.
+- **Pending manual checks:** Interactive UI click-through (`Test 3`), live Incognito desktop/phone smoke tests, Vercel Logs review, and peer feedback remain marked `Pending` in `TESTING.md` until executed.
 
 ---
 
 ## Tools & AI Disclosure
 
-- **Development Environment:** Built and iterated using **Google Antigravity** under human direction.
-- **Runtime AI & Hosting:** Google Gemini API (AI Studio free tier), Groq free tier, and Vercel Hobby.
+- **Development assistance:** Built using **Google Antigravity** alongside manual testing, latency diagnosis, and verification fixes.
+- **Runtime AI models:** Uses Google **`gemini-3.5-flash-lite`** (`@google/genai`) as the primary extraction model and Groq **`openai/gpt-oss-120b`** as the automatic fallback.
