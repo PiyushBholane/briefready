@@ -129,6 +129,13 @@ Full test outputs, timings, and verification logs are recorded in **[TESTING.md]
 - **Pending manual checks:** Interactive UI click-through (`Test 3`), live Incognito desktop/phone smoke tests, Vercel Logs review, and peer feedback remain marked `Pending` in `TESTING.md` until executed.
 
 ---
+## Round 3 Roadmap (Planned Improvements)
+
+Three substantive product improvements planned beyond the Round 2 MVP:
+
+1. **Interactive Quote-Highlight Sync:** Link each review item directly to its matched phrase in the pinned `Original Request (Verbatim)` panel so selecting an item highlights and jumps to the exact source quote (and vice versa).
+2. **Interactive Client Reply Re-Check:** Let users paste a client's answers to the generated follow-up questions to re-verify the request and automatically promote resolved `Missing` and `Unclear` items to `Confirmed`.
+3. **Clean Print & PDF Export:** Add print-friendly formatting and PDF export for finalized project briefs, deliverables checklists, and client questions so they can be shared cleanly outside the app.
 
 ## Tools & AI Disclosure
 
